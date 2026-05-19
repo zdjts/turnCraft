@@ -22,6 +22,15 @@ pub struct RoomState<R: GameRole, A: GameAction> {
 }
 
 impl<R: GameRole, A: GameAction> RoomState<R, A> {
+    pub fn new(room_id: String, game_type: String) -> Self {
+        Self {
+            room_id,
+            game_type,
+            actors: Vec::new(),
+            history: Vec::new(),
+        }
+    }
+
     pub fn find_actor(&self, actor_id: &str) -> Option<&Actor<R>> {
         self.actors.iter().find(|a| a.id == actor_id)
     }

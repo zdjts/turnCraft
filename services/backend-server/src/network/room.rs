@@ -77,6 +77,7 @@ pub fn spawn_lincoln_room(
     ai_tx: Option<mpsc::UnboundedSender<AiTask>>,
 ) -> mpsc::UnboundedSender<RoomCommand> {
     let (tx, mut rx) = mpsc::unbounded_channel::<RoomCommand>();
+    let room_tx = tx.clone();
 
     tokio::spawn(async move {
         let room_id_for_cleanup = room_id.clone();
@@ -209,7 +210,7 @@ pub fn spawn_lincoln_room(
                                                 room_id: room_id.clone(),
                                                 actor_id: actor.id.clone(),
                                                 history: room.state.history.clone(),
-                                                reply_tx: tx.clone(),
+                                                reply_tx: room_tx.clone(),
                                             };
                                             if ai_sender.send(task).is_err() {
                                                 eprintln!("AI 调度 channel 已关闭");
