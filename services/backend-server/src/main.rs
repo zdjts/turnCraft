@@ -1,3 +1,4 @@
+mod ai;
 mod network;
 
 use std::net::SocketAddr;
@@ -18,14 +19,16 @@ use platform_core::traits::Playable;
 use serde::{Deserialize, Serialize};
 use tokio::sync::mpsc;
 
+use ai::{listener::spawn_ai_listener, AiConfig};
 use network::{
     manager::{Peer, RoomManager},
-    room::{spawn_lincoln_room, RoomCommand},
+    room::{spawn_lincoln_room, AiTask, RoomCommand},
 };
 
 #[derive(Clone)]
 struct AppState {
     rooms: RoomManager,
+    ai_tx: mpsc::UnboundedSender<AiTask>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -90,7 +93,7 @@ async fn create_room(
         state_for_room,
         first_side,
         state.rooms.clone(),
-        None,
+        Some(state.ai_tx.clone()),
     );
 
     if let Err(err) = state.rooms.register(room_id.clone(), tx.clone()).await {
@@ -192,8 +195,12 @@ async fn handle_socket(socket: WebSocket, state: AppState, room_id: String, acto
 
 #[tokio::main]
 async fn main() {
+    let ai_config = AiConfig::from_env().expect("failed to load AI config from env");
+    let ai_tx = spawn_ai_listener(ai_config);
+
     let app_state = AppState {
         rooms: RoomManager::new(),
+        ai_tx,
     };
 
     let app = Router::new()

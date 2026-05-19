@@ -1,5 +1,6 @@
-use crate::traits::{Actor, GameAction, GameRole, NextStep, Playable, RoomState};
-#[derive(Clone, Copy, PartialEq)]
+use crate::traits::{GameAction, GameRole, NextStep, Playable, RoomState};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DebateRole {
     Pro,
     Con,
@@ -8,37 +9,38 @@ pub enum DebateRole {
 
 impl GameRole for DebateRole {}
 
+#[derive(Clone, Debug)]
 pub enum DebateAction {
     Speech { actor_id: String, content: String },
 }
+
 impl GameAction for DebateAction {}
+
 pub type DebateRoomState = RoomState<DebateRole, DebateAction>;
 
 pub struct LincolnGame {
     pub max_round: usize,
     pub first_side: DebateRole,
 }
+
 impl Playable<DebateRole, DebateAction> for LincolnGame {
     fn validate_action(&self, state: &DebateRoomState, action: &DebateAction) -> bool {
-        let cur = match state.history.last() {
-            Some(DebateAction::Speech {
-                actor_id,
-                content: _,
-            }) => match state.find_actor(actor_id) {
+        let expected_role = match state.history.last() {
+            Some(DebateAction::Speech { actor_id, .. }) => match state.find_actor(actor_id) {
                 Some(actor) => actor.role,
-                None => panic!("找不到元素"),
+                None => return false,
             },
-            None => DebateRole::Pro,
+            None => self.first_side,
         };
-        let DebateAction::Speech {
-            actor_id,
-            content: _,
-        } = action;
-        let role = match state.find_actor(actor_id) {
-            Some(actor) => actor.role,
-            None => panic!("找不到元素"),
+
+        let actual_role = match action {
+            DebateAction::Speech { actor_id, .. } => match state.find_actor(actor_id) {
+                Some(actor) => actor.role,
+                None => return false,
+            },
         };
-        role == cur
+
+        actual_role == expected_role
     }
 
     fn apply_action(&self, state: &mut DebateRoomState, action: DebateAction) {

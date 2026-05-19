@@ -80,6 +80,7 @@ pub fn spawn_lincoln_room(
 
     tokio::spawn(async move {
         let room_id_for_cleanup = room_id.clone();
+        let ai_actor_id = ai_tx.as_ref().map(|_| format!("{room_id}::ai"));
 
         let mut room = LincolnRoom {
             room_id: room_id.clone(),
@@ -88,24 +89,45 @@ pub fn spawn_lincoln_room(
             peers: Vec::new(),
         };
 
+        if let Some(ref ai_actor_id) = ai_actor_id {
+            room.state.actors.push(Actor {
+                id: ai_actor_id.clone(),
+                kind: ActorKind::Ai,
+                role: opposite_role(&first_side),
+            });
+        }
+
         while let Some(cmd) = rx.recv().await {
             match cmd {
                 RoomCommand::Join(peer) => {
                     let actor_id = peer.actor_id.clone();
 
+                    if let Some(ref ai_actor_id) = ai_actor_id {
+                        if actor_id == *ai_actor_id {
+                            let _ = peer.tx.send("reserved_actor_id".to_string());
+                            continue;
+                        }
+                    }
+
                     room.peers.retain(|p| p.actor_id != actor_id);
 
-                    if !room.state.actors.iter().any(|actor| actor.id == actor_id) {
-                        let assigned_role = if room.state.actors.len() % 2 == 0 {
-                            first_side.clone()
-                        } else {
-                            opposite_role(&first_side)
-                        };
+                    let actor_exists = room.state.actors.iter().any(|actor| actor.id == actor_id);
+                    if !actor_exists {
+                        let human_exists = room
+                            .state
+                            .actors
+                            .iter()
+                            .any(|actor| matches!(actor.kind, ActorKind::Human));
+
+                        if human_exists {
+                            let _ = peer.tx.send("room_full".to_string());
+                            continue;
+                        }
 
                         room.state.actors.push(Actor {
                             id: actor_id.clone(),
                             kind: ActorKind::Human,
-                            role: assigned_role,
+                            role: first_side.clone(),
                         });
                     }
 
@@ -179,7 +201,7 @@ pub fn spawn_lincoln_room(
                                 .find(|a| same_role(&a.role, &next));
 
                             if let Some(actor) = next_actor {
-                                match &actor.kind {
+                                match actor.kind {
                                     ActorKind::Ai => {
                                         // 轮到 AI，向调度层发任务
                                         if let Some(ref ai_sender) = ai_tx {
