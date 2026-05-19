@@ -1,0 +1,6 @@
+[workspace]
+members = [
+    "crates/platform-core",
+    "services/backend-server",
+]
+resolver = "2"
