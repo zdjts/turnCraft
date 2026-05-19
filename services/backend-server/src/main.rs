@@ -4,14 +4,14 @@ mod network;
 use std::net::SocketAddr;
 
 use axum::{
+    Json, Router,
     extract::{
-        ws::{Message, WebSocket, WebSocketUpgrade},
         Path, State,
+        ws::{Message, WebSocket, WebSocketUpgrade},
     },
     http::StatusCode,
     response::IntoResponse,
     routing::{delete, get, post},
-    Json, Router,
 };
 use futures_util::{SinkExt, StreamExt};
 use platform_core::games::lincoln::{DebateAction, DebateRole, DebateRoomState, LincolnGame};
@@ -19,10 +19,10 @@ use platform_core::traits::Playable;
 use serde::{Deserialize, Serialize};
 use tokio::sync::mpsc;
 
-use ai::{listener::spawn_ai_listener, AiConfig};
+use ai::{AiConfig, listener::spawn_ai_listener};
 use network::{
     manager::{Peer, RoomManager},
-    room::{spawn_lincoln_room, AiTask, RoomCommand},
+    room::{AiTask, RoomCommand, spawn_lincoln_room},
 };
 
 #[derive(Clone)]
@@ -119,7 +119,11 @@ async fn delete_room(
     }
 
     match state.rooms.send(&room_id, RoomCommand::Shutdown).await {
-        Ok(_) => (StatusCode::ACCEPTED, format!("房间 {room_id} 已发送关闭信号")).into_response(),
+        Ok(_) => (
+            StatusCode::ACCEPTED,
+            format!("房间 {room_id} 已发送关闭信号"),
+        )
+            .into_response(),
         Err(err) => (StatusCode::NOT_FOUND, err).into_response(),
     }
 }
@@ -189,14 +193,23 @@ async fn handle_socket(socket: WebSocket, state: AppState, room_id: String, acto
         }
     }
 
-    let _ = state.rooms.send(&room_id, RoomCommand::Leave(actor_id)).await;
+    let _ = state
+        .rooms
+        .send(&room_id, RoomCommand::Leave(actor_id))
+        .await;
     let _ = send_task.await;
 }
 
 #[tokio::main]
 async fn main() {
+    println!("[1/5] 程序启动，准备加载 AI 配置...");
+
+    // 完全保留你原本的逻辑与 expect 提示
     let ai_config = AiConfig::from_env().expect("failed to load AI config from env");
+    println!("[2/5] AI 配置加载成功，准备启动 AI 监听器...");
+
     let ai_tx = spawn_ai_listener(ai_config);
+    println!("[3/5] AI 监听器启动成功，准备初始化应用状态...");
 
     let app_state = AppState {
         rooms: RoomManager::new(),
@@ -209,11 +222,13 @@ async fn main() {
         .route("/rooms/:room_id", delete(delete_room))
         .route("/ws/:room_id/:actor_id", get(ws_handler))
         .with_state(app_state);
+    println!("[4/5] Axum 路由与状态配置完成，准备绑定端口...");
 
     let addr: SocketAddr = "0.0.0.0:3000".parse().expect("invalid bind address");
     let listener = tokio::net::TcpListener::bind(addr)
         .await
         .expect("failed to bind TCP listener");
+    println!("[5/5] 成功监听端口 {}，服务即将运行...", addr);
 
     axum::serve(listener, app)
         .await
