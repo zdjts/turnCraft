@@ -1,6 +1,7 @@
-use dashmap::DashMap;
+use std::collections::HashMap;
 use std::sync::Arc;
-use tokio::sync::mpsc;
+
+use tokio::sync::{mpsc, RwLock};
 
 use crate::network::room::RoomCommand;
 
@@ -12,45 +13,63 @@ pub struct Peer {
 }
 
 /// 每个房间在 Manager 里只保留命令发送端
+#[derive(Clone)]
 pub struct RoomHandle {
     pub room_id: String,
     pub tx: mpsc::UnboundedSender<RoomCommand>,
 }
 
-/// 全局房间注册表，Arc 包裹后可在 Axum handler 间共享
+/// 全局房间注册表，使用 Arc + RwLock + HashMap 方便在 Axum state 中共享
 #[derive(Clone)]
 pub struct RoomManager {
-    rooms: Arc<DashMap<String, RoomHandle>>,
+    rooms: Arc<RwLock<HashMap<String, RoomHandle>>>,
 }
 
 impl RoomManager {
     pub fn new() -> Self {
         Self {
-            rooms: Arc::new(DashMap::new()),
+            rooms: Arc::new(RwLock::new(HashMap::new())),
         }
     }
 
     /// 注册一个已经 spawn 好的房间
-    pub fn register(&self, room_id: String, tx: mpsc::UnboundedSender<RoomCommand>) {
-        self.rooms.insert(
-            room_id.clone(),
-            RoomHandle { room_id, tx },
-        );
+    pub async fn register(
+        &self,
+        room_id: String,
+        tx: mpsc::UnboundedSender<RoomCommand>,
+    ) -> Result<(), String> {
+        let mut rooms = self.rooms.write().await;
+
+        if rooms.contains_key(&room_id) {
+            return Err(format!("房间 {room_id} 已存在"));
+        }
+
+        rooms.insert(room_id.clone(), RoomHandle { room_id, tx });
+        Ok(())
+    }
+
+    /// 判断房间是否存在
+    pub async fn exists(&self, room_id: &str) -> bool {
+        let rooms = self.rooms.read().await;
+        rooms.contains_key(room_id)
     }
 
     /// 向指定房间发送命令，房间不存在时返回 Err
-    pub fn send(&self, room_id: &str, cmd: RoomCommand) -> Result<(), String> {
-        match self.rooms.get(room_id) {
-            Some(handle) => handle
-                .tx
-                .send(cmd)
-                .map_err(|e| format!("房间 channel 已关闭: {e}")),
+    pub async fn send(&self, room_id: &str, cmd: RoomCommand) -> Result<(), String> {
+        let tx = {
+            let rooms = self.rooms.read().await;
+            rooms.get(room_id).map(|handle| handle.tx.clone())
+        };
+
+        match tx {
+            Some(tx) => tx.send(cmd).map_err(|e| format!("房间 channel 已关闭: {e}")),
             None => Err(format!("房间 {room_id} 不存在")),
         }
     }
 
     /// 移除已结束的房间
-    pub fn remove(&self, room_id: &str) {
-        self.rooms.remove(room_id);
+    pub async fn remove(&self, room_id: &str) {
+        let mut rooms = self.rooms.write().await;
+        rooms.remove(room_id);
     }
 }

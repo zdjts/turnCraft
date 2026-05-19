@@ -1,14 +1,15 @@
 use platform_core::games::lincoln::{DebateAction, DebateRole, DebateRoomState};
-use platform_core::traits::{ActorKind, NextStep, Playable};
+use platform_core::traits::{Actor, ActorKind, NextStep, Playable, RoomState};
 use tokio::sync::mpsc;
 
-use crate::network::manager::Peer;
+use crate::network::manager::{Peer, RoomManager};
 
 /// 单个房间接收的命令
 pub enum RoomCommand {
     PlayerAction { actor_id: String, content: String },
     Join(Peer),
     Leave(String),
+    Shutdown,
 }
 
 /// 发往 AI 调度层的任务
@@ -28,27 +29,40 @@ where
     A: platform_core::traits::GameAction,
 {
     pub room_id: String,
-    pub engine: Box<dyn Playable<R, A>>,
-    pub state: platform_core::traits::RoomState<R, A>,
+    pub engine: Box<dyn Playable<R, A> + Send + Sync>,
+    pub state: RoomState<R, A>,
     pub peers: Vec<Peer>,
 }
 
 /// 目前只有 Lincoln 游戏，直接用具体类型别名
 pub type LincolnRoom = Room<DebateRole, DebateAction>;
 
+fn same_role(left: &DebateRole, right: &DebateRole) -> bool {
+    matches!(
+        (left, right),
+        (DebateRole::Pro, DebateRole::Pro)
+            | (DebateRole::Con, DebateRole::Con)
+            | (DebateRole::Judge, DebateRole::Judge)
+    )
+}
+
+fn opposite_role(role: &DebateRole) -> DebateRole {
+    match role {
+        DebateRole::Pro => DebateRole::Con,
+        DebateRole::Con => DebateRole::Pro,
+        DebateRole::Judge => DebateRole::Judge,
+    }
+}
+
 /// 根据历史记录推断下一个应该行动的角色
 /// Lincoln 规则：正反方交替，历史为空时由 first_side 先手
 fn next_role(state: &DebateRoomState, first_side: &DebateRole) -> DebateRole {
     match state.history.last() {
         None => first_side.clone(),
-        Some(DebateAction::Speech { actor_id, .. }) => {
-            match state.find_actor(actor_id).map(|a| &a.role) {
-                Some(DebateRole::Pro) => DebateRole::Con,
-                Some(DebateRole::Con) => DebateRole::Pro,
-                // Judge 不参与轮次，保持当前方向
-                _ => first_side.clone(),
-            }
-        }
+        Some(DebateAction::Speech { actor_id, .. }) => match state.find_actor(actor_id) {
+            Some(actor) => opposite_role(&actor.role),
+            None => first_side.clone(),
+        },
     }
 }
 
@@ -56,14 +70,17 @@ fn next_role(state: &DebateRoomState, first_side: &DebateRole) -> DebateRole {
 /// ai_tx: 若为 Some，则在轮到 AI 时向其发送 AiTask
 pub fn spawn_lincoln_room(
     room_id: String,
-    engine: Box<dyn Playable<DebateRole, DebateAction>>,
+    engine: Box<dyn Playable<DebateRole, DebateAction> + Send + Sync>,
     state: DebateRoomState,
     first_side: DebateRole,
+    manager: RoomManager,
     ai_tx: Option<mpsc::UnboundedSender<AiTask>>,
 ) -> mpsc::UnboundedSender<RoomCommand> {
     let (tx, mut rx) = mpsc::unbounded_channel::<RoomCommand>();
 
     tokio::spawn(async move {
+        let room_id_for_cleanup = room_id.clone();
+
         let mut room = LincolnRoom {
             room_id: room_id.clone(),
             engine,
@@ -74,15 +91,59 @@ pub fn spawn_lincoln_room(
         while let Some(cmd) = rx.recv().await {
             match cmd {
                 RoomCommand::Join(peer) => {
+                    let actor_id = peer.actor_id.clone();
+
+                    room.peers.retain(|p| p.actor_id != actor_id);
+
+                    if !room.state.actors.iter().any(|actor| actor.id == actor_id) {
+                        let assigned_role = if room.state.actors.len() % 2 == 0 {
+                            first_side.clone()
+                        } else {
+                            opposite_role(&first_side)
+                        };
+
+                        room.state.actors.push(Actor {
+                            id: actor_id.clone(),
+                            kind: ActorKind::Human,
+                            role: assigned_role,
+                        });
+                    }
+
                     room.peers.push(peer);
+
+                    for peer in &room.peers {
+                        let _ = peer.tx.send(format!("joined:{actor_id}"));
+                    }
                 }
                 RoomCommand::Leave(actor_id) => {
                     room.peers.retain(|p| p.actor_id != actor_id);
+                    room.state.actors.retain(|a| a.id != actor_id);
+
+                    for peer in &room.peers {
+                        let _ = peer.tx.send(format!("left:{actor_id}"));
+                    }
+
+                    if room.peers.is_empty() {
+                        break;
+                    }
+                }
+                RoomCommand::Shutdown => {
+                    for peer in &room.peers {
+                        let _ = peer.tx.send("room_closed".to_string());
+                    }
+                    break;
                 }
                 RoomCommand::PlayerAction { actor_id, content } => {
+                    if !room.state.actors.iter().any(|actor| actor.id == actor_id) {
+                        if let Some(peer) = room.peers.iter().find(|p| p.actor_id == actor_id) {
+                            let _ = peer.tx.send("invalid_action".to_string());
+                        }
+                        continue;
+                    }
+
                     let action = DebateAction::Speech {
                         actor_id: actor_id.clone(),
-                        content,
+                        content: content.clone(),
                     };
 
                     if !room.engine.validate_action(&room.state, &action) {
@@ -95,10 +156,10 @@ pub fn spawn_lincoln_room(
 
                     room.engine.apply_action(&mut room.state, action);
 
-                    // 广播最新状态给所有连接的 peer
-                    // TODO: 序列化 state 后发送，目前先发占位符
+                    // 广播最新发言给所有连接的 peer
+                    let payload = format!("{actor_id}: {content}");
                     for peer in &room.peers {
-                        let _ = peer.tx.send("state_updated".to_string());
+                        let _ = peer.tx.send(payload.clone());
                     }
 
                     match room.engine.check_next_step(&room.state) {
@@ -115,10 +176,10 @@ pub fn spawn_lincoln_room(
                                 .state
                                 .actors
                                 .iter()
-                                .find(|a| a.role == next);
+                                .find(|a| same_role(&a.role, &next));
 
                             if let Some(actor) = next_actor {
-                                match actor.kind {
+                                match &actor.kind {
                                     ActorKind::Ai => {
                                         // 轮到 AI，向调度层发任务
                                         if let Some(ref ai_sender) = ai_tx {
@@ -144,6 +205,8 @@ pub fn spawn_lincoln_room(
                 }
             }
         }
+
+        manager.remove(&room_id_for_cleanup).await;
     });
 
     tx
