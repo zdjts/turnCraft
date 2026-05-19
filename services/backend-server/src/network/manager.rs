@@ -4,7 +4,8 @@ use tokio::sync::mpsc;
 
 use crate::network::room::RoomCommand;
 
-/// 每个 WebSocket 连接对应一个 Peer
+/// 每个 WebSocket 连接对应一个 Peer，只有人类玩家才有 Peer
+/// AI actor 不需要 WebSocket 连接，因此不会出现在这里
 pub struct Peer {
     pub actor_id: String,
     pub tx: mpsc::UnboundedSender<String>,
