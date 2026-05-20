@@ -1,5 +1,6 @@
 use reqwest::Client;
 use tokio::sync::mpsc;
+use tracing::{error, info};
 
 use crate::ai::{client::request_speech, AiConfig};
 use crate::network::room::{AiTask, RoomCommand};
@@ -18,25 +19,47 @@ pub fn spawn_ai_listener(config: AiConfig) -> mpsc::UnboundedSender<AiTask> {
             let config = config.clone();
 
             tokio::spawn(async move {
+                info!(
+                    room_id = %task.room_id,
+                    actor_id = %task.actor_id,
+                    history_len = task.history.len(),
+                    "开始处理 AI 任务"
+                );
+
                 match request_speech(&http, &config, &task.actor_id, &task.history).await {
                     Ok(content) => {
+                        info!(
+                            room_id = %task.room_id,
+                            actor_id = %task.actor_id,
+                            content_len = content.len(),
+                            "AI 响应成功，准备发送回房间"
+                        );
+
                         let cmd = RoomCommand::PlayerAction {
                             actor_id: task.actor_id.clone(),
                             content,
                         };
                         if task.reply_tx.send(cmd).is_err() {
-                            eprintln!(
-                                "房间 {} 的 channel 已关闭，AI 回复丢弃",
-                                task.room_id
+                            error!(
+                                room_id = %task.room_id,
+                                actor_id = %task.actor_id,
+                                "房间 channel 已关闭，AI 回复丢弃"
+                            );
+                        } else {
+                            info!(
+                                room_id = %task.room_id,
+                                actor_id = %task.actor_id,
+                                "AI 回复已发送到房间"
                             );
                         }
                     }
                     Err(e) => {
-                        eprintln!(
-                            "AI 请求失败 [room={}, actor={}]: {e}",
-                            task.room_id, task.actor_id
+                        error!(
+                            room_id = %task.room_id,
+                            actor_id = %task.actor_id,
+                            error = %e,
+                            "AI 请求失败"
                         );
-                        // TODO: 可在此处实现重试逻辑
                     }
                 }
             });
