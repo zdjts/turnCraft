@@ -6,6 +6,7 @@ use tracing::{debug, error, info, warn};
 use crate::network::manager::{Peer, RoomManager};
 
 /// 单个房间接收的命令
+#[derive(Debug)]
 pub enum RoomCommand {
     PlayerAction { actor_id: String, content: String },
     Join(Peer),

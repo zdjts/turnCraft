@@ -1,4 +1,3 @@
-use std::sync::Arc;
 use tokio::sync::mpsc;
 use platform_core::games::lincoln::{DebateAction, DebateRole, DebateRoomState, LincolnGame};
 use platform_core::traits::Playable;
@@ -262,7 +261,7 @@ async fn test_full_debate_6_rounds_human_vs_human() {
             actor_id: "human_pro".to_string(),
             content: pro_statements[i].to_string(),
         };
-        room_tx.send(cmd).await.unwrap();
+        room_tx.send(cmd).unwrap();
 
         sleep_ms(100).await;
 
@@ -271,7 +270,7 @@ async fn test_full_debate_6_rounds_human_vs_human() {
             actor_id: "human_con".to_string(),
             content: con_statements[i].to_string(),
         };
-        room_tx.send(cmd).await.unwrap();
+        room_tx.send(cmd).unwrap();
 
         sleep_ms(100).await;
     }
