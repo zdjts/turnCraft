@@ -1,7 +1,7 @@
 use reqwest::Client;
 use serde_json::Value;
 use std::time::Instant;
-use tracing::{debug, error, info, warn};
+use tracing::{debug, error, info};
 
 use crate::ai::{prompt::build_messages, AiConfig};
 use platform_core::games::lincoln::DebateAction;
@@ -83,9 +83,7 @@ pub async fn request_speech(
             elapsed_ms = elapsed_ms,
             "AI 接口返回非 2xx 状态码"
         );
-        return Err(AiClientError::Parse(format!(
-            "HTTP {status}: {body_text}"
-        )));
+        return Err(AiClientError::Parse(format!("HTTP {status}: {body_text}")));
     }
 
     let response = raw_response.json::<Value>().await.map_err(|e| {
@@ -98,4 +96,20 @@ pub async fn request_speech(
         .and_then(|c| c.get(0))
         .and_then(|c| c.get("message"))
         .and_then(|m| m.get("content"))
-        .
+        .and_then(|v| v.as_str())
+        .map(|s| s.trim().to_string())
+        .ok_or_else(|| {
+            let raw = response.to_string();
+            error!(actor_id = %actor_id, body = %raw, "响应格式异常，无法提取 content");
+            AiClientError::Parse(format!("响应格式异常: {raw}"))
+        })?;
+
+    info!(
+        actor_id = %actor_id,
+        elapsed_ms = elapsed_ms,
+        content_len = content.len(),
+        "AI 响应解析成功"
+    );
+
+    Ok(content)
+}
