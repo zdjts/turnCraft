@@ -1,306 +1,622 @@
 <template>
   <div class="debate-panel">
-    <div class="panel-header">
-      <h2>林肯辩论</h2>
-      <span class="round-info">第 {{ currentRound }} 轮</span>
-    </div>
+    <header class="panel-header">
+      <div>
+        <p class="panel-kicker">Sequential Debate Surface</p>
+        <h3>林肯辩论</h3>
+      </div>
 
-    <div class="debate-arena">
-      <div class="side side-pro">
-        <div class="side-header">
-          <span class="side-label">正方</span>
-          <span class="side-role">Pro</span>
+      <div class="panel-badges">
+        <span class="round-pill">{{ roundLabel }}</span>
+        <span class="turn-pill">{{ currentSpeakerLabel }}</span>
+      </div>
+    </header>
+
+    <div class="debate-grid">
+      <section class="speech-column speech-column--pro">
+        <div class="column-head">
+          <span class="side-title">正方 Pro</span>
+          <span class="side-chip" :class="{ active: currentTurn === 'pro' && !isFinished }">
+            {{ proSpeeches.length }} 段
+          </span>
         </div>
-        <div class="speeches-list">
-          <div 
-            v-for="(speech, index) in proSpeeches" 
-            :key="index"
-            class="speech-bubble"
+
+        <div class="speech-list">
+          <article
+            v-for="(speech, index) in proSpeeches"
+            :key="`pro-${index}`"
+            class="speech-bubble speech-bubble--pro"
           >
             {{ speech }}
+          </article>
+
+          <div v-if="!proSpeeches.length" class="empty-state">
+            等待正方开始发言
           </div>
         </div>
-        <div v-if="isProTurn" class="input-area">
-          <textarea 
-            v-model="proInput" 
-            placeholder="输入你的发言..."
-            rows="3"
+      </section>
+
+      <section class="composer">
+        <div class="vs-chip">VS</div>
+
+        <div class="composer-card">
+          <p class="composer-label">当前发言位：{{ currentSpeakerLabel }}</p>
+          <p class="composer-hint">
+            {{ isFinished ? '辩论已结束，无法继续提交发言。' : '输入本回合内容并提交，系统会按顺序推进轮次。' }}
+          </p>
+
+          <textarea
+            v-model="draft"
+            :disabled="isFinished"
+            :placeholder="composerPlaceholder"
+            rows="7"
           ></textarea>
-          <button class="submit-btn" @click="submitSpeech('pro')">提交</button>
-        </div>
-      </div>
 
-      <div class="center-stage">
-        <div class="vs-badge">VS</div>
-        <div class="judge-area">
-          <span class="judge-label">裁判</span>
-          <button class="judge-btn" @click="endDebate">结束辩论</button>
+          <div class="composer-actions">
+            <button
+              class="primary-btn"
+              :disabled="isFinished || !draft.trim()"
+              @click="submitSpeech"
+            >
+              提交发言
+            </button>
+            <button class="secondary-btn" :disabled="isFinished" @click="endDebate">
+              结束辩论
+            </button>
+          </div>
         </div>
-      </div>
 
-      <div class="side side-con">
-        <div class="side-header">
-          <span class="side-label">反方</span>
-          <span class="side-role">Con</span>
+        <div class="micro-stats">
+          <article>
+            <span class="micro-label">正方</span>
+            <strong>{{ proSpeeches.length }}</strong>
+          </article>
+          <article>
+            <span class="micro-label">反方</span>
+            <strong>{{ conSpeeches.length }}</strong>
+          </article>
+          <article>
+            <span class="micro-label">记录</span>
+            <strong>{{ transcript.length }}</strong>
+          </article>
         </div>
-        <div class="speeches-list">
-          <div 
-            v-for="(speech, index) in conSpeeches" 
-            :key="index"
-            class="speech-bubble"
+      </section>
+
+      <section class="speech-column speech-column--con">
+        <div class="column-head">
+          <span class="side-title">反方 Con</span>
+          <span class="side-chip" :class="{ active: currentTurn === 'con' && !isFinished }">
+            {{ conSpeeches.length }} 段
+          </span>
+        </div>
+
+        <div class="speech-list">
+          <article
+            v-for="(speech, index) in conSpeeches"
+            :key="`con-${index}`"
+            class="speech-bubble speech-bubble--con"
           >
             {{ speech }}
+          </article>
+
+          <div v-if="!conSpeeches.length" class="empty-state">
+            等待反方接力发言
           </div>
         </div>
-        <div v-if="isConTurn" class="input-area">
-          <textarea 
-            v-model="conInput" 
-            placeholder="输入你的发言..."
-            rows="3"
-          ></textarea>
-          <button class="submit-btn" @click="submitSpeech('con')">提交</button>
+      </section>
+    </div>
+
+    <section class="transcript">
+      <div class="transcript-head">
+        <span>发言记录</span>
+        <span class="transcript-subtitle">{{ isFinished ? '已归档' : '实时滚动' }}</span>
+      </div>
+
+      <div class="transcript-list">
+        <article
+          v-for="(entry, index) in transcript"
+          :key="`${entry.round}-${entry.side}-${index}`"
+          class="transcript-item"
+        >
+          <div class="transcript-index">R{{ entry.round }}</div>
+
+          <div class="transcript-content">
+            <div class="transcript-meta">
+              <span class="transcript-side">{{ labelForSide(entry.side) }}</span>
+              <span class="transcript-note">已记录</span>
+            </div>
+            <p>{{ entry.content }}</p>
+          </div>
+        </article>
+
+        <div v-if="!transcript.length" class="empty-transcript">
+          这里会显示所有轮次的发言记录。
         </div>
       </div>
-    </div>
+    </section>
   </div>
 </template>
 
 <script setup>
-import { ref, computed } from 'vue'
+import { computed, ref } from 'vue'
 
 const props = defineProps({
   gameState: {
     type: Object,
-    default: () => ({}),
+    default: () => ({
+      round: 1,
+      currentTurn: 'pro',
+      finished: false,
+      speeches: {
+        pro: [],
+        con: [],
+      },
+      transcript: [],
+    }),
   },
 })
 
 const emit = defineEmits(['action'])
 
-const currentRound = ref(1)
-const proSpeeches = ref([])
-const conSpeeches = ref([])
-const proInput = ref('')
-const conInput = ref('')
-const currentTurn = ref('pro')
+const draft = ref('')
 
-const isProTurn = computed(() => currentTurn.value === 'pro')
-const isConTurn = computed(() => currentTurn.value === 'con')
+const state = computed(() => {
+  const source = props.gameState ?? {}
 
-function submitSpeech(side) {
-  const input = side === 'pro' ? proInput.value : conInput.value
-  if (!input.trim()) return
+  return {
+    round: source.round ?? 1,
+    currentTurn: source.currentTurn ?? 'pro',
+    finished: Boolean(source.finished),
+    speeches: {
+      pro: Array.isArray(source.speeches?.pro) ? source.speeches.pro : [],
+      con: Array.isArray(source.speeches?.con) ? source.speeches.con : [],
+    },
+    transcript: Array.isArray(source.transcript) ? source.transcript : [],
+  }
+})
 
-  if (side === 'pro') {
-    proSpeeches.value.push(input)
-    proInput.value = ''
-    currentTurn.value = 'con'
-  } else {
-    conSpeeches.value.push(input)
-    conInput.value = ''
-    currentTurn.value = 'pro'
-    currentRound.value++
+const isFinished = computed(() => state.value.finished)
+const currentTurn = computed(() => (isFinished.value ? null : state.value.currentTurn))
+const roundLabel = computed(() => (isFinished.value ? '辩论结束' : `第 ${state.value.round} 轮`))
+const currentSpeakerLabel = computed(() => {
+  if (isFinished.value) {
+    return '辩论已结束'
   }
 
-  emit('action', { type: 'speech', side, content: input })
+  return currentTurn.value === 'con' ? '反方发言' : '正方发言'
+})
+
+const composerPlaceholder = computed(() => {
+  if (isFinished.value) {
+    return '辩论已结束'
+  }
+
+  return `请输入${currentSpeakerLabel.value}内容…`
+})
+
+const proSpeeches = computed(() => state.value.speeches.pro)
+const conSpeeches = computed(() => state.value.speeches.con)
+const transcript = computed(() => state.value.transcript)
+
+function submitSpeech() {
+  const content = draft.value.trim()
+  if (!content || isFinished.value) return
+
+  emit('action', {
+    type: 'speech',
+    side: currentTurn.value || 'pro',
+    content,
+  })
+
+  draft.value = ''
 }
 
 function endDebate() {
+  if (isFinished.value) return
   emit('action', { type: 'end_debate' })
+}
+
+function labelForSide(side) {
+  if (side === 'pro') return '正方'
+  if (side === 'con') return '反方'
+  return '裁判'
 }
 </script>
 
 <style scoped>
 .debate-panel {
+  width: 100%;
   display: flex;
   flex-direction: column;
-  gap: 1.5rem;
-  padding: 2rem;
-  background: var(--bg-secondary);
-  border-radius: 20px;
-  border: 1px solid var(--border-color);
-  box-shadow: var(--shadow-lg);
-  width: 100%;
-  max-width: 900px;
+  gap: 1.15rem;
+  padding: 1.1rem;
+  border-radius: var(--radius-xl);
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.03), rgba(255, 255, 255, 0.015));
+  border: 1px solid rgba(155, 174, 201, 0.12);
 }
 
 .panel-header {
   display: flex;
   justify-content: space-between;
-  align-items: center;
-}
-
-.panel-header h2 {
-  font-size: 1.5rem;
-  font-weight: 600;
-}
-
-.round-info {
-  font-size: 0.875rem;
-  color: var(--text-secondary);
-  padding: 0.375rem 0.75rem;
-  background: var(--bg-tertiary);
-  border-radius: 6px;
-}
-
-.debate-arena {
-  display: flex;
+  align-items: flex-start;
   gap: 1rem;
-  align-items: stretch;
 }
 
-.side {
-  flex: 1;
+.panel-kicker {
+  margin: 0 0 0.35rem;
+  color: var(--accent-cyan);
+  font-size: 0.75rem;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+}
+
+.panel-header h3 {
+  margin: 0;
+  font-size: 1.35rem;
+  letter-spacing: -0.02em;
+}
+
+.panel-badges {
   display: flex;
   flex-direction: column;
-  gap: 1rem;
-  min-height: 300px;
+  align-items: flex-end;
+  gap: 0.5rem;
 }
 
-.side-pro {
-  background: linear-gradient(135deg, rgba(74, 158, 255, 0.1), transparent);
-  padding: 1rem;
-  border-radius: 12px;
-  border: 1px solid rgba(74, 158, 255, 0.2);
+.round-pill,
+.turn-pill,
+.side-chip {
+  padding: 0.45rem 0.7rem;
+  border-radius: 999px;
+  font-size: 0.8rem;
+  white-space: nowrap;
 }
 
-.side-con {
-  background: linear-gradient(135deg, rgba(255, 159, 67, 0.1), transparent);
-  padding: 1rem;
-  border-radius: 12px;
-  border: 1px solid rgba(255, 159, 67, 0.2);
+.round-pill {
+  background: rgba(110, 168, 255, 0.08);
+  border: 1px solid rgba(110, 168, 255, 0.2);
+  color: var(--text-primary);
 }
 
-.side-header {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-}
-
-.side-label {
-  font-weight: 600;
-}
-
-.side-pro .side-label {
-  color: var(--accent-blue);
-}
-
-.side-con .side-label {
-  color: var(--accent-orange);
-}
-
-.side-role {
-  font-size: 0.75rem;
-  padding: 0.25rem 0.5rem;
-  background: var(--bg-tertiary);
-  border-radius: 4px;
+.turn-pill {
+  background: rgba(93, 228, 207, 0.08);
+  border: 1px solid rgba(93, 228, 207, 0.2);
   color: var(--text-secondary);
 }
 
-.speeches-list {
-  flex: 1;
+.debate-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 320px minmax(0, 1fr);
+  gap: 0.9rem;
+  min-width: 0;
+}
+
+.speech-column {
+  display: flex;
+  flex-direction: column;
+  gap: 0.85rem;
+  min-width: 0;
+  padding: 1rem;
+  border-radius: var(--radius-xl);
+  background: rgba(8, 14, 25, 0.58);
+  border: 1px solid rgba(155, 174, 201, 0.1);
+}
+
+.speech-column--pro {
+  box-shadow: inset 0 0 0 1px rgba(110, 168, 255, 0.05);
+}
+
+.speech-column--con {
+  box-shadow: inset 0 0 0 1px rgba(255, 184, 107, 0.05);
+}
+
+.column-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+}
+
+.side-title {
+  font-size: 0.95rem;
+  font-weight: 700;
+}
+
+.side-chip {
+  background: rgba(255, 255, 255, 0.03);
+  border: 1px solid rgba(155, 174, 201, 0.12);
+  color: var(--text-secondary);
+}
+
+.side-chip.active {
+  border-color: rgba(93, 228, 207, 0.34);
+  color: var(--text-primary);
+  background: rgba(93, 228, 207, 0.08);
+}
+
+.speech-list {
   display: flex;
   flex-direction: column;
   gap: 0.75rem;
-  overflow-y: auto;
+  min-height: 18rem;
 }
 
 .speech-bubble {
-  padding: 0.75rem 1rem;
-  background: var(--bg-tertiary);
-  border-radius: 12px;
-  font-size: 0.875rem;
-  line-height: 1.5;
+  padding: 0.85rem 0.95rem;
+  border-radius: 16px;
+  line-height: 1.7;
+  font-size: 0.88rem;
+  word-break: break-word;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid rgba(155, 174, 201, 0.08);
 }
 
-.side-pro .speech-bubble {
+.speech-bubble--pro {
   border-left: 3px solid var(--accent-blue);
 }
 
-.side-con .speech-bubble {
+.speech-bubble--con {
   border-right: 3px solid var(--accent-orange);
   text-align: right;
 }
 
-.input-area {
-  display: flex;
-  flex-direction: column;
-  gap: 0.5rem;
+.empty-state {
+  display: grid;
+  place-items: center;
+  flex: 1;
+  min-height: 8rem;
+  color: var(--text-muted);
+  border-radius: 16px;
+  border: 1px dashed rgba(155, 174, 201, 0.14);
+  background: rgba(255, 255, 255, 0.015);
 }
 
-.input-area textarea {
+.composer {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.9rem;
+  min-width: 0;
+}
+
+.vs-chip {
+  width: 3rem;
+  height: 3rem;
+  border-radius: 999px;
+  display: grid;
+  place-items: center;
+  color: var(--text-muted);
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  background: rgba(255, 255, 255, 0.03);
+  border: 1px solid rgba(155, 174, 201, 0.12);
+}
+
+.composer-card {
   width: 100%;
-  padding: 0.75rem;
-  border: 1px solid var(--border-color);
-  border-radius: 8px;
-  background: var(--bg-primary);
-  color: var(--text-primary);
-  font-family: inherit;
-  font-size: 0.875rem;
-  resize: none;
+  padding: 1rem;
+  border-radius: var(--radius-xl);
+  background: rgba(16, 25, 40, 0.9);
+  border: 1px solid rgba(155, 174, 201, 0.12);
+  box-shadow: var(--shadow-md);
 }
 
-.input-area textarea:focus {
-  outline: none;
-  border-color: var(--accent-blue);
-}
-
-.submit-btn {
-  padding: 0.625rem 1rem;
-  border: none;
-  background: var(--accent-blue);
-  color: white;
-  font-size: 0.875rem;
-  font-weight: 500;
-  border-radius: 8px;
-  cursor: pointer;
-  transition: all 0.2s ease;
-}
-
-.submit-btn:hover {
-  opacity: 0.9;
-}
-
-.center-stage {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 2rem;
-  width: 80px;
-}
-
-.vs-badge {
-  font-size: 1.25rem;
+.composer-label {
+  margin: 0;
+  font-size: 0.95rem;
   font-weight: 700;
-  color: var(--text-muted);
 }
 
-.judge-area {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 0.5rem;
-}
-
-.judge-label {
-  font-size: 0.75rem;
-  color: var(--text-muted);
-}
-
-.judge-btn {
-  padding: 0.5rem 0.75rem;
-  border: 1px solid var(--border-color);
-  background: transparent;
+.composer-hint {
+  margin: 0.35rem 0 0;
   color: var(--text-secondary);
-  font-size: 0.75rem;
-  border-radius: 6px;
-  cursor: pointer;
-  transition: all 0.2s ease;
+  font-size: 0.84rem;
+  line-height: 1.6;
 }
 
-.judge-btn:hover {
-  border-color: var(--accent-purple);
-  color: var(--accent-purple);
+.composer-card textarea {
+  width: 100%;
+  margin-top: 0.9rem;
+  padding: 0.9rem;
+  border-radius: 14px;
+  border: 1px solid rgba(155, 174, 201, 0.14);
+  background: rgba(7, 12, 22, 0.9);
+  color: var(--text-primary);
+  resize: none;
+  line-height: 1.7;
+  outline: none;
+  transition: border-color 0.18s ease, box-shadow 0.18s ease;
+}
+
+.composer-card textarea:focus {
+  border-color: rgba(110, 168, 255, 0.42);
+  box-shadow: 0 0 0 3px rgba(110, 168, 255, 0.1);
+}
+
+.composer-card textarea:disabled {
+  opacity: 0.7;
+  cursor: not-allowed;
+}
+
+.composer-actions {
+  display: flex;
+  gap: 0.65rem;
+  margin-top: 0.9rem;
+}
+
+.primary-btn,
+.secondary-btn {
+  flex: 1;
+  border-radius: 999px;
+  padding: 0.75rem 1rem;
+  border: 1px solid transparent;
+  cursor: pointer;
+  transition:
+    transform 0.18s ease,
+    opacity 0.18s ease,
+    border-color 0.18s ease,
+    background 0.18s ease;
+}
+
+.primary-btn {
+  background: linear-gradient(135deg, rgba(110, 168, 255, 0.92), rgba(93, 228, 207, 0.82));
+  color: #08111f;
+  font-weight: 700;
+}
+
+.secondary-btn {
+  background: rgba(255, 255, 255, 0.04);
+  color: var(--text-primary);
+  border-color: rgba(155, 174, 201, 0.16);
+}
+
+.primary-btn:hover:not(:disabled),
+.secondary-btn:hover:not(:disabled) {
+  transform: translateY(-1px);
+}
+
+.primary-btn:disabled,
+.secondary-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.micro-stats {
+  width: 100%;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0.7rem;
+}
+
+.micro-stats article {
+  padding: 0.8rem 0.75rem;
+  border-radius: 16px;
+  background: rgba(255, 255, 255, 0.03);
+  border: 1px solid rgba(155, 174, 201, 0.1);
+  text-align: center;
+}
+
+.micro-label {
+  display: block;
+  color: var(--text-muted);
+  font-size: 0.72rem;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.micro-stats strong {
+  display: block;
+  margin-top: 0.35rem;
+  font-size: 1rem;
+}
+
+.transcript {
+  padding: 1rem;
+  border-radius: var(--radius-xl);
+  background: rgba(8, 14, 25, 0.58);
+  border: 1px solid rgba(155, 174, 201, 0.1);
+}
+
+.transcript-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  margin-bottom: 0.9rem;
+  font-weight: 700;
+}
+
+.transcript-subtitle {
+  color: var(--text-secondary);
+  font-size: 0.82rem;
+  font-weight: 500;
+}
+
+.transcript-list {
+  display: grid;
+  gap: 0.75rem;
+}
+
+.transcript-item {
+  display: flex;
+  gap: 0.85rem;
+  padding: 0.85rem;
+  border-radius: 16px;
+  background: rgba(255, 255, 255, 0.03);
+  border: 1px solid rgba(155, 174, 201, 0.08);
+}
+
+.transcript-index {
+  flex: 0 0 auto;
+  width: 3rem;
+  height: 3rem;
+  border-radius: 14px;
+  display: grid;
+  place-items: center;
+  background: rgba(110, 168, 255, 0.08);
+  border: 1px solid rgba(110, 168, 255, 0.18);
+  font-weight: 800;
+  color: var(--text-primary);
+}
+
+.transcript-content {
+  min-width: 0;
+  flex: 1;
+}
+
+.transcript-meta {
+  display: flex;
+  justify-content: space-between;
+  gap: 0.75rem;
+  align-items: center;
+}
+
+.transcript-side {
+  font-size: 0.82rem;
+  font-weight: 700;
+}
+
+.transcript-note {
+  color: var(--text-muted);
+  font-size: 0.74rem;
+}
+
+.transcript-content p {
+  margin: 0.45rem 0 0;
+  color: var(--text-secondary);
+  line-height: 1.7;
+  word-break: break-word;
+}
+
+.empty-transcript {
+  min-height: 6rem;
+  display: grid;
+  place-items: center;
+  color: var(--text-muted);
+  border-radius: 16px;
+  border: 1px dashed rgba(155, 174, 201, 0.14);
+  background: rgba(255, 255, 255, 0.015);
+}
+
+@media (max-width: 1180px) {
+  .debate-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (max-width: 720px) {
+  .panel-header,
+  .transcript-head {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .panel-badges {
+    align-items: flex-start;
+  }
+
+  .composer-actions {
+    flex-direction: column;
+  }
 }
 </style>
