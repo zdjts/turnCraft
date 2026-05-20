@@ -98,8 +98,8 @@ async fn setup_test_room() -> (
         Some(ai_tx),
     );
 
-    // 注册人类玩家
-    let (peer_tx, mut peer_rx) = mpsc::channel::<String>(100);
+    // 注册人类玩家 - 使用 unbounded_channel
+    let (peer_tx, mut peer_rx) = mpsc::unbounded_channel::<String>();
     let join_cmd = RoomCommand::Join(backend_server::network::manager::Peer {
         actor_id: TEST_HUMAN_ID.to_string(),
         tx: peer_tx,
@@ -220,15 +220,15 @@ async fn test_full_debate_6_rounds_human_vs_human() {
         None, // 不使用 AI
     );
 
-    // 添加两个玩家
-    let (peer1_tx, mut peer1_rx) = mpsc::channel::<String>(100);
+    // 添加两个玩家 - 使用 unbounded_channel
+    let (peer1_tx, mut peer1_rx) = mpsc::unbounded_channel::<String>();
     let join1 = RoomCommand::Join(backend_server::network::manager::Peer {
         actor_id: "human_pro".to_string(),
         tx: peer1_tx,
     });
     room_tx.send(join1).unwrap();
 
-    let (peer2_tx, mut peer2_rx) = mpsc::channel::<String>(100);
+    let (peer2_tx, mut peer2_rx) = mpsc::unbounded_channel::<String>();
     let join2 = RoomCommand::Join(backend_server::network::manager::Peer {
         actor_id: "human_con".to_string(),
         tx: peer2_tx,
