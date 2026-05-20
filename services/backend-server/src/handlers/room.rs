@@ -7,6 +7,7 @@ use axum::{
 use platform_core::games::lincoln::{DebateAction, DebateRole, DebateRoomState, LincolnGame};
 use platform_core::traits::Playable;
 use serde::{Deserialize, Serialize};
+use tracing::{info, warn};
 
 use crate::app::AppState;
 use crate::network::room::{spawn_lincoln_room, RoomCommand};
@@ -45,21 +46,35 @@ pub async fn create_room(
     let room_id = request.room_id.trim().to_string();
 
     if room_id.is_empty() {
+        warn!("创建房间失败：room_id 为空");
         return (StatusCode::BAD_REQUEST, "room_id 不能为空").into_response();
     }
 
     if state.rooms.exists(&room_id).await {
+        warn!(room_id = %room_id, "创建房间失败：房间已存在");
         return (StatusCode::CONFLICT, format!("房间 {room_id} 已存在")).into_response();
     }
 
     let first_side = match parse_first_side(request.first_side.as_deref()) {
         Ok(role) => role,
-        Err(err) => return (StatusCode::BAD_REQUEST, err).into_response(),
+        Err(err) => {
+            warn!(room_id = %room_id, error = %err, "创建房间失败：first_side 无效");
+            return (StatusCode::BAD_REQUEST, err).into_response();
+        }
     };
+
+    let max_round = request.max_round.unwrap_or(12);
+
+    info!(
+        room_id = %room_id,
+        max_round = max_round,
+        first_side = ?first_side,
+        "正在创建房间"
+    );
 
     let room_state = build_lincoln_state(room_id.clone());
     let engine: Box<dyn Playable<DebateRole, DebateAction> + Send + Sync> = Box::new(LincolnGame {
-        max_round: request.max_round.unwrap_or(12),
+        max_round,
         first_side: first_side.clone(),
     });
 
@@ -73,9 +88,12 @@ pub async fn create_room(
     );
 
     if let Err(err) = state.rooms.register(room_id.clone(), tx.clone()).await {
+        warn!(room_id = %room_id, error = %err, "注册房间失败（竞态冲突）");
         let _ = tx.send(RoomCommand::Shutdown);
         return (StatusCode::CONFLICT, err).into_response();
     }
+
+    info!(room_id = %room_id, "房间创建成功");
 
     let response = CreateRoomResponse {
         room_id: room_id.clone(),
@@ -91,15 +109,22 @@ pub async fn delete_room(
     Path(room_id): Path<String>,
 ) -> impl IntoResponse {
     if !state.rooms.exists(&room_id).await {
+        warn!(room_id = %room_id, "删除房间失败：房间不存在");
         return (StatusCode::NOT_FOUND, format!("房间 {room_id} 不存在")).into_response();
     }
 
     match state.rooms.send(&room_id, RoomCommand::Shutdown).await {
-        Ok(_) => (
-            StatusCode::ACCEPTED,
-            format!("房间 {room_id} 已发送关闭信号"),
-        )
-            .into_response(),
-        Err(err) => (StatusCode::NOT_FOUND, err).into_response(),
+        Ok(_) => {
+            info!(room_id = %room_id, "已向房间发送关闭信号");
+            (
+                StatusCode::ACCEPTED,
+                format!("房间 {room_id} 已发送关闭信号"),
+            )
+                .into_response()
+        }
+        Err(err) => {
+            warn!(room_id = %room_id, error = %err, "发送关闭信号失败");
+            (StatusCode::NOT_FOUND, err).into_response()
+        }
     }
 }

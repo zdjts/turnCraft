@@ -1,6 +1,7 @@
 use platform_core::games::lincoln::{DebateAction, DebateRole, DebateRoomState};
 use platform_core::traits::{Actor, ActorKind, NextStep, Playable, RoomState};
 use tokio::sync::mpsc;
+use tracing::{debug, error, info, warn};
 
 use crate::network::manager::{Peer, RoomManager};
 
@@ -55,7 +56,6 @@ fn opposite_role(role: &DebateRole) -> DebateRole {
 }
 
 /// 根据历史记录推断下一个应该行动的角色
-/// Lincoln 规则：正反方交替，历史为空时由 first_side 先手
 fn next_role(state: &DebateRoomState, first_side: &DebateRole) -> DebateRole {
     match state.history.last() {
         None => first_side.clone(),
@@ -67,7 +67,6 @@ fn next_role(state: &DebateRoomState, first_side: &DebateRole) -> DebateRole {
 }
 
 /// 启动一个 Lincoln 房间 task，返回命令发送端
-/// ai_tx: 若为 Some，则在轮到 AI 时向其发送 AiTask
 pub fn spawn_lincoln_room(
     room_id: String,
     engine: Box<dyn Playable<DebateRole, DebateAction> + Send + Sync>,
@@ -96,7 +95,10 @@ pub fn spawn_lincoln_room(
                 kind: ActorKind::Ai,
                 role: opposite_role(&first_side),
             });
+            info!(room_id = %room_id, ai_actor_id = %ai_actor_id, "AI 角色已注册");
         }
+
+        info!(room_id = %room_id, first_side = ?first_side, "房间 task 启动");
 
         while let Some(cmd) = rx.recv().await {
             match cmd {
@@ -105,6 +107,7 @@ pub fn spawn_lincoln_room(
 
                     if let Some(ref ai_actor_id) = ai_actor_id {
                         if actor_id == *ai_actor_id {
+                            warn!(room_id = %room_id, actor_id = %actor_id, "拒绝加入：actor_id 与 AI 保留 ID 冲突");
                             let _ = peer.tx.send("reserved_actor_id".to_string());
                             continue;
                         }
@@ -121,6 +124,7 @@ pub fn spawn_lincoln_room(
                             .any(|actor| matches!(actor.kind, ActorKind::Human));
 
                         if human_exists {
+                            warn!(room_id = %room_id, actor_id = %actor_id, "拒绝加入：房间人类席位已满");
                             let _ = peer.tx.send("room_full".to_string());
                             continue;
                         }
@@ -130,34 +134,55 @@ pub fn spawn_lincoln_room(
                             kind: ActorKind::Human,
                             role: first_side.clone(),
                         });
+                        debug!(room_id = %room_id, actor_id = %actor_id, role = ?first_side, "新 actor 已注册");
                     }
 
                     room.peers.push(peer);
+
+                    info!(
+                        room_id = %room_id,
+                        actor_id = %actor_id,
+                        peer_count = room.peers.len(),
+                        "玩家加入房间"
+                    );
 
                     for peer in &room.peers {
                         let _ = peer.tx.send(format!("joined:{actor_id}"));
                     }
                 }
+
                 RoomCommand::Leave(actor_id) => {
                     room.peers.retain(|p| p.actor_id != actor_id);
                     room.state.actors.retain(|a| a.id != actor_id);
+
+                    info!(
+                        room_id = %room_id,
+                        actor_id = %actor_id,
+                        peer_count = room.peers.len(),
+                        "玩家离开房间"
+                    );
 
                     for peer in &room.peers {
                         let _ = peer.tx.send(format!("left:{actor_id}"));
                     }
 
                     if room.peers.is_empty() {
+                        info!(room_id = %room_id, "所有玩家已离开，房间关闭");
                         break;
                     }
                 }
+
                 RoomCommand::Shutdown => {
+                    info!(room_id = %room_id, "收到 Shutdown 命令，房间关闭");
                     for peer in &room.peers {
                         let _ = peer.tx.send("room_closed".to_string());
                     }
                     break;
                 }
+
                 RoomCommand::PlayerAction { actor_id, content } => {
                     if !room.state.actors.iter().any(|actor| actor.id == actor_id) {
+                        warn!(room_id = %room_id, actor_id = %actor_id, "收到未注册 actor 的动作，忽略");
                         if let Some(peer) = room.peers.iter().find(|p| p.actor_id == actor_id) {
                             let _ = peer.tx.send("invalid_action".to_string());
                         }
@@ -170,16 +195,28 @@ pub fn spawn_lincoln_room(
                     };
 
                     if !room.engine.validate_action(&room.state, &action) {
-                        // 通知发送方动作非法
+                        warn!(
+                            room_id = %room_id,
+                            actor_id = %actor_id,
+                            "动作校验失败（不是该 actor 的回合）"
+                        );
                         if let Some(peer) = room.peers.iter().find(|p| p.actor_id == actor_id) {
                             let _ = peer.tx.send("invalid_action".to_string());
                         }
                         continue;
                     }
 
+                    let round = room.state.history.len() + 1;
+                    info!(
+                        room_id = %room_id,
+                        actor_id = %actor_id,
+                        round = round,
+                        content = %content,
+                        "玩家发言"
+                    );
+
                     room.engine.apply_action(&mut room.state, action);
 
-                    // 广播最新发言给所有连接的 peer
                     let payload = format!("{actor_id}: {content}");
                     for peer in &room.peers {
                         let _ = peer.tx.send(payload.clone());
@@ -187,13 +224,13 @@ pub fn spawn_lincoln_room(
 
                     match room.engine.check_next_step(&room.state) {
                         NextStep::Over => {
+                            info!(room_id = %room_id, total_rounds = room.state.history.len(), "游戏结束");
                             for peer in &room.peers {
                                 let _ = peer.tx.send("game_over".to_string());
                             }
                             break;
                         }
                         NextStep::Continue => {
-                            // 找到下一个应该行动的 actor，判断是人类还是 AI
                             let next = next_role(&room.state, &first_side);
                             let next_actor = room
                                 .state
@@ -202,10 +239,22 @@ pub fn spawn_lincoln_room(
                                 .find(|a| same_role(&a.role, &next));
 
                             if let Some(actor) = next_actor {
+                                debug!(
+                                    room_id = %room_id,
+                                    next_actor_id = %actor.id,
+                                    next_role = ?next,
+                                    kind = ?actor.kind,
+                                    "下一个行动方"
+                                );
                                 match actor.kind {
                                     ActorKind::Ai => {
-                                        // 轮到 AI，向调度层发任务
                                         if let Some(ref ai_sender) = ai_tx {
+                                            info!(
+                                                room_id = %room_id,
+                                                actor_id = %actor.id,
+                                                history_len = room.state.history.len(),
+                                                "派发 AI 任务"
+                                            );
                                             let task = AiTask {
                                                 room_id: room_id.clone(),
                                                 actor_id: actor.id.clone(),
@@ -213,15 +262,16 @@ pub fn spawn_lincoln_room(
                                                 reply_tx: room_tx.clone(),
                                             };
                                             if ai_sender.send(task).is_err() {
-                                                eprintln!("AI 调度 channel 已关闭");
+                                                error!(room_id = %room_id, "AI 调度 channel 已关闭");
                                             }
                                         }
                                     }
                                     ActorKind::Human => {
-                                        // 轮到人类，等待其通过 WebSocket 发送 PlayerAction
-                                        // 不需要额外操作，room task 继续等待下一条命令
+                                        debug!(room_id = %room_id, "等待人类玩家发言");
                                     }
                                 }
+                            } else {
+                                warn!(room_id = %room_id, next_role = ?next, "找不到下一个行动的 actor");
                             }
                         }
                     }
@@ -230,6 +280,7 @@ pub fn spawn_lincoln_room(
         }
 
         manager.remove(&room_id_for_cleanup).await;
+        info!(room_id = %room_id_for_cleanup, "房间 task 已退出，已从 manager 移除");
     });
 
     tx
