@@ -21,7 +21,7 @@ async fn sleep_ms(ms: u64) {
 
 /// 辅助函数：从 channel 接收消息，带超时
 async fn recv_with_timeout<T: std::fmt::Debug>(
-    rx: &mut tokio::sync::mpsc::Receiver<T>,
+    rx: &mut tokio::sync::mpsc::UnboundedReceiver<T>,
     timeout_ms: u64,
 ) -> Option<T> {
     tokio::select! {
@@ -41,7 +41,7 @@ async fn human_speak(tx: &mpsc::UnboundedSender<RoomCommand>, content: &str) {
 
 /// 等待 AI 响应并返回
 async fn wait_for_ai_response(
-    ai_rx: &mut mpsc::Receiver<RoomCommand>,
+    ai_rx: &mut mpsc::UnboundedReceiver<RoomCommand>,
     timeout_ms: u64,
 ) -> Option<String> {
     match recv_with_timeout(ai_rx, timeout_ms).await {
@@ -58,7 +58,7 @@ async fn wait_for_ai_response(
 
 /// 等待房间广播消息
 async fn wait_for_broadcast(
-    peer_rx: &mut tokio::sync::mpsc::Receiver<String>,
+    peer_rx: &mut tokio::sync::mpsc::UnboundedReceiver<String>,
     timeout_ms: u64,
 ) -> Option<String> {
     recv_with_timeout(peer_rx, timeout_ms).await
@@ -67,8 +67,8 @@ async fn wait_for_broadcast(
 /// 创建测试用的房间和 AI 监听器
 async fn setup_test_room() -> (
     mpsc::UnboundedSender<RoomCommand>,
-    mpsc::Receiver<RoomCommand>,
-    tokio::sync::mpsc::Receiver<String>,
+    mpsc::UnboundedReceiver<RoomCommand>,
+    tokio::sync::mpsc::UnboundedReceiver<String>,
 ) {
     // 初始化 AI 配置
     let ai_config = AiConfig::from_env().expect("Failed to load AI config from env");
@@ -76,7 +76,7 @@ async fn setup_test_room() -> (
 
     // 启动 AI 监听器
     let ai_tx = spawn_ai_listener(ai_config);
-    let (ai_result_tx, mut ai_result_rx) = mpsc::channel::<RoomCommand>(100);
+    let (ai_result_tx, mut ai_result_rx) = mpsc::unbounded_channel::<RoomCommand>();
 
     // 创建房间管理器
     let manager = RoomManager::new();
@@ -201,7 +201,7 @@ async fn test_full_debate_6_rounds_ai_vs_ai() {
 #[tokio::test]
 async fn test_full_debate_6_rounds_human_vs_human() {
     let ai_config = AiConfig::from_env().expect("Failed to load AI config from env");
-    let ai_tx = spawn_ai_listener(ai_config);
+    let _ai_tx = spawn_ai_listener(ai_config);
     let manager = RoomManager::new();
 
     let room_state = DebateRoomState::new("test_human_vs_human".to_string(), "lincoln".to_string());
@@ -221,14 +221,14 @@ async fn test_full_debate_6_rounds_human_vs_human() {
     );
 
     // 添加两个玩家 - 使用 unbounded_channel
-    let (peer1_tx, mut peer1_rx) = mpsc::unbounded_channel::<String>();
+    let (peer1_tx, _peer1_rx) = mpsc::unbounded_channel::<String>();
     let join1 = RoomCommand::Join(backend_server::network::manager::Peer {
         actor_id: "human_pro".to_string(),
         tx: peer1_tx,
     });
     room_tx.send(join1).unwrap();
 
-    let (peer2_tx, mut peer2_rx) = mpsc::unbounded_channel::<String>();
+    let (peer2_tx, _peer2_rx) = mpsc::unbounded_channel::<String>();
     let join2 = RoomCommand::Join(backend_server::network::manager::Peer {
         actor_id: "human_con".to_string(),
         tx: peer2_tx,
