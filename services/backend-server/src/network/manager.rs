@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use tokio::sync::{mpsc, RwLock};
+use tokio::sync::{RwLock, mpsc};
 
 use crate::network::room::RoomCommand;
 
@@ -10,6 +10,14 @@ use crate::network::room::RoomCommand;
 pub struct Peer {
     pub actor_id: String,
     pub tx: mpsc::UnboundedSender<String>,
+}
+impl std::fmt::Debug for Peer {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Peer")
+            .field("actor_id", &self.actor_id)
+            .field("tx", &"<UnboundedSender>") // 用字符串占位符代替
+            .finish()
+    }
 }
 
 /// 每个房间在 Manager 里只保留命令发送端
@@ -62,7 +70,9 @@ impl RoomManager {
         };
 
         match tx {
-            Some(tx) => tx.send(cmd).map_err(|e| format!("房间 channel 已关闭: {e}")),
+            Some(tx) => tx
+                .send(cmd)
+                .map_err(|e| format!("房间 channel 已关闭: {e}")),
             None => Err(format!("房间 {room_id} 不存在")),
         }
     }

@@ -1,0 +1,3 @@
+[tasks.default]
+command = "cargo"
+args = ["run", "-p", "backend-server"]

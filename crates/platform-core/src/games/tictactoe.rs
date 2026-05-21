@@ -10,7 +10,11 @@ impl GameRole for TicTacToeRole {}
 
 #[derive(Clone, Debug)]
 pub enum TicTacToeAction {
-    Move { actor_id: String, row: usize, col: usize },
+    Move {
+        actor_id: String,
+        row: usize,
+        col: usize,
+    },
 }
 
 impl GameAction for TicTacToeAction {}
@@ -34,15 +38,13 @@ impl Playable<TicTacToeRole, TicTacToeAction> for TicTacToeGame {
 
         // Validate it's the actor's turn
         let expected_role = match state.history.last() {
-            Some(TicTacToeAction::Move { actor_id, .. }) => {
-                match state.find_actor(actor_id) {
-                    Some(actor) => match actor.role {
-                        TicTacToeRole::X => TicTacToeRole::O,
-                        TicTacToeRole::O => TicTacToeRole::X,
-                    },
-                    None => return false,
-                }
-            }
+            Some(TicTacToeAction::Move { actor_id, .. }) => match state.find_actor(actor_id) {
+                Some(actor) => match actor.role {
+                    TicTacToeRole::X => TicTacToeRole::O,
+                    TicTacToeRole::O => TicTacToeRole::X,
+                },
+                None => return false,
+            },
             None => TicTacToeRole::X, // X goes first
         };
 
@@ -76,7 +78,7 @@ impl TicTacToeGame {
     fn is_cell_occupied(&self, state: &TicTacToeRoomState, row: usize, col: usize) -> bool {
         state.history.iter().any(|action| {
             if let TicTacToeAction::Move { row: r, col: c, .. } = action {
-                r == row && c == col
+                *r == row && *c == col
             } else {
                 false
             }
@@ -126,10 +128,20 @@ impl TicTacToeGame {
         None
     }
 
-    fn get_player_at(&self, state: &TicTacToeRoomState, row: usize, col: usize) -> Option<TicTacToeRole> {
+    fn get_player_at(
+        &self,
+        state: &TicTacToeRoomState,
+        row: usize,
+        col: usize,
+    ) -> Option<TicTacToeRole> {
         state.history.iter().find_map(|action| {
-            if let TicTacToeAction::Move { row: r, col: c, actor_id } = action {
-                if r == row && c == col {
+            if let TicTacToeAction::Move {
+                row: r,
+                col: c,
+                actor_id,
+            } = action
+            {
+                if *r == row && *c == col {
                     state.find_actor(actor_id).map(|a| a.role)
                 } else {
                     None

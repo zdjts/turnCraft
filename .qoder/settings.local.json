@@ -1,0 +1,7 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(ls -la /home/zeng/public/rust/debate/turnCraft/services/frontend/ 2>/dev/null || echo \"Frontend directory may be empty or not initialized\")"
+    ]
+  }
+}

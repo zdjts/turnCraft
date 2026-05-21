@@ -1,14 +1,10 @@
-mod ai;
-mod app;
-mod handlers;
-mod network;
-
 use std::net::SocketAddr;
 
-use ai::{listener::spawn_ai_listener, AiConfig};
-use network::manager::RoomManager;
+use backend_server::ai::{AiConfig, listener::spawn_ai_listener};
+use backend_server::app;
+use backend_server::network::manager::RoomManager;
 use tracing::info;
-use tracing_subscriber::{fmt, prelude::*, EnvFilter};
+use tracing_subscriber::{EnvFilter, fmt, prelude::*};
 
 #[tokio::main]
 async fn main() {
