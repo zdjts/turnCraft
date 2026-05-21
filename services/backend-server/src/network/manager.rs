@@ -15,7 +15,7 @@ impl std::fmt::Debug for Peer {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Peer")
             .field("actor_id", &self.actor_id)
-            .field("tx", &"<UnboundedSender>") // 用字符串占位符代替
+            .field("tx", &"<UnboundedSender>")
             .finish()
     }
 }
@@ -54,6 +54,12 @@ impl RoomManager {
 
         rooms.insert(room_id.clone(), RoomHandle { room_id, tx });
         Ok(())
+    }
+
+    /// 返回当前所有房间的 ID 列表
+    pub async fn list(&self) -> Vec<String> {
+        let rooms = self.rooms.read().await;
+        rooms.keys().cloned().collect()
     }
 
     /// 判断房间是否存在
