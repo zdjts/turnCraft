@@ -45,10 +45,135 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed, onMounted } from 'vue'
+import { ref, onMounted } from 'vue'
 import { useRoute, RouterLink } from 'vue-router'
 import { useWebSocket } from '@/composables/useWebSocket'
 import TicTacToe from '@/components/TicTacToe.vue'
 import Debate from '@/components/Debate.vue'
 import type {
-  Ws
+  WsMessage,
+  TicTacToeState,
+  TicTacToeAction,
+  DebateState,
+  DebateAction,
+  GameType
+} from '@/types'
+
+const props = defineProps<{ roomId: string }>()
+
+const route = useRoute()
+const actorId = (route.query.actor_id as string) ?? ''
+
+const gameType = ref<GameType | null>(null)
+const gameOver = ref(false)
+const winner = ref<string | null>(null)
+
+const tttState = ref<TicTacToeState | null>(null)
+const debateState = ref<DebateState | null>(null)
+
+const { connected, error: wsError, connect, send, onMessage } = useWebSocket(
+  props.roomId,
+  actorId
+)
+
+onMessage((msg: WsMessage) => {
+  if (msg.kind === 'state') {
+    const payload = msg.payload as { game_type: GameType; state: unknown }
+    gameType.value = payload.game_type
+    if (payload.game_type === 'tictactoe') {
+      tttState.value = payload.state as TicTacToeState
+    } else if (payload.game_type === 'lincoln') {
+      debateState.value = payload.state as DebateState
+    }
+  } else if (msg.kind === 'over') {
+    const payload = msg.payload as { winner?: string; state?: unknown; game_type?: GameType }
+    gameOver.value = true
+    winner.value = payload.winner ?? null
+    // update final state if provided
+    if (payload.game_type === 'tictactoe' && payload.state) {
+      tttState.value = payload.state as TicTacToeState
+    } else if (payload.game_type === 'lincoln' && payload.state) {
+      debateState.value = payload.state as DebateState
+    }
+  }
+})
+
+function sendTttAction(action: TicTacToeAction) {
+  send({ kind: 'action', payload: action })
+}
+
+function sendDebateAction(action: DebateAction) {
+  send({ kind: 'action', payload: action })
+}
+
+onMounted(() => {
+  connect()
+})
+</script>
+
+<style scoped>
+.room-view {
+  display: flex;
+  flex-direction: column;
+  gap: 1.5rem;
+}
+
+.room-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+}
+
+.back-link {
+  font-size: 0.95rem;
+}
+
+.room-meta {
+  display: flex;
+  align-items: center;
+  gap: 1rem;
+}
+
+.room-id-label {
+  font-family: monospace;
+  color: var(--color-text-muted);
+  font-size: 0.9rem;
+}
+
+.conn-dot {
+  font-size: 0.8rem;
+  font-weight: 600;
+  padding: 0.2rem 0.65rem;
+  border-radius: 999px;
+}
+
+.conn-on {
+  background: rgba(72, 187, 120, 0.15);
+  color: var(--color-success);
+}
+
+.conn-off {
+  background: rgba(252, 129, 129, 0.15);
+  color: var(--color-danger);
+}
+
+.game-area {
+  width: 100%;
+}
+
+.game-over-banner {
+  text-align: center;
+  padding: 2rem;
+}
+
+.game-over-banner h2 {
+  font-size: 1.6rem;
+  margin-bottom: 0.5rem;
+}
+
+.muted {
+  color: var(--color-text-muted);
+}
+</style>
